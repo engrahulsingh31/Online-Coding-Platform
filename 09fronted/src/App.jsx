@@ -1,55 +1,71 @@
-import {Routes, Route ,Navigate} from "react-router-dom";
-import Login from "./pages/Login";
-import Signup from "./pages/SignUp";
-import Homepage from "./pages/Homepage";
-import { useDispatch, useSelector } from 'react-redux';
-import { checkAuth } from "./authSlice";
+import { Routes, Route, Navigate } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
 import { useEffect } from "react";
-import AdminPanel from "./Components/AdminPanel";
-import ProblemPage from "./pages/ProblemPage"
+import { checkAuth } from "./authSlice";
+import Login from "./pages/Login";
+import Signup from "./pages/Signup";
+import Homepage from "./pages/Homepage";
+import TopicsPage from "./pages/TopicsPage";
+import ProfilePage from "./pages/ProfilePage";
+import ProblemPage from "./pages/ProblemPage";
 import Admin from "./pages/Admin";
-import AdminDelete from "./Components/AdminDelete"
-import AdminVideo from "./Components/adminVideo";
+import AdminPanel from "./Components/AdminPanel";
+import AdminUpdate from "./Components/AdminUpdate";
+import AdminDelete from "./Components/AdminDelete";
+import AdminVideo from "./Components/AdminVideo";
 import AdminUpload from "./Components/AdminUpload";
-function App(){
-  
+
+function App() {
   const dispatch = useDispatch();
-  const {isAuthenticated,user,loading} = useSelector((state)=>state.auth);
+  const { isAuthenticated, user, checkingAuth } = useSelector((state) => state.auth);
 
-
-  // check initial authentication
   useEffect(() => {
     dispatch(checkAuth());
   }, [dispatch]);
-  if (loading) {
-    return <div className="min-h-screen flex items-center justify-center">
-      <span className="loading loading-spinner loading-lg"></span>
-    </div>;
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen bg-[#090d16] flex flex-col items-center justify-center gap-3 text-slate-300">
+        <span className="loading loading-spinner loading-lg text-indigo-400" />
+        <span className="text-xs tracking-wider uppercase text-slate-500">Loading AceCode</span>
+      </div>
+    );
   }
 
-  return(
-  <>
+  const isAdmin = isAuthenticated && user?.role === "admin";
+
+  return (
     <Routes>
-      <Route path="/" element={isAuthenticated ?<Homepage></Homepage>:<Navigate to="/signup" />}></Route>
-          <Route path="/login" element={isAuthenticated?<Navigate to="/" />:<Login></Login>}></Route>
-          <Route path="/signup" element={isAuthenticated?<Navigate to="/" />:<Signup></Signup>}></Route>
-          <Route path="/admin" element={isAuthenticated && user?.role === 'admin' ? <Admin /> : <Navigate to="/" />} />
-          <Route path="/admin/create" element={isAuthenticated && user?.role === 'admin' ? <AdminPanel /> : <Navigate to="/" />} />
-          <Route path="/admin/delete" element={isAuthenticated && user?.role === 'admin' ? <AdminDelete /> : <Navigate to="/" />} />
-          <Route path="/admin/video" element={isAuthenticated && user?.role === 'admin' ? <AdminVideo /> : <Navigate to="/" />} />
-          <Route path="/admin/upload/:problemId" element={isAuthenticated && user?.role === 'admin' ? <AdminUpload /> : <Navigate to="/" />} />
-          <Route path="/problem/:problemId" element={<ProblemPage/>}></Route>
-      {/* <Route 
-        path="/admin" 
-        element={
-          isAuthenticated && user?.role === 'admin' ? 
-            <AdminPanel /> : 
-            <Navigate to="/" />
-        } 
-      /> */}
+      {/* Guests can freely browse problems, topic sections, and write/run code */}
+      <Route path="/" element={<Homepage />} />
+      <Route path="/topics" element={<TopicsPage />} />
+      <Route path="/topics/:slug" element={<TopicsPage />} />
+      <Route path="/problem/:problemId" element={<ProblemPage />} />
+
+      {/* Auth routes */}
+      <Route path="/login" element={isAuthenticated ? <Navigate to="/" /> : <Login />} />
+      <Route path="/signup" element={isAuthenticated ? <Navigate to="/" /> : <Signup />} />
+
+      {/* Authenticated user progress */}
+      <Route path="/profile" element={isAuthenticated ? <ProfilePage /> : <Navigate to="/login" />} />
+
+      {/* Admin routes */}
+      <Route path="/admin" element={isAdmin ? <Admin /> : <Navigate to="/" />} />
+      <Route path="/admin/create" element={isAdmin ? <AdminPanel /> : <Navigate to="/" />} />
+      <Route path="/admin/update" element={isAdmin ? <AdminUpdate /> : <Navigate to="/" />} />
+      <Route
+        path="/admin/update/:problemId"
+        element={isAdmin ? <AdminUpdate /> : <Navigate to="/" />}
+      />
+      <Route path="/admin/delete" element={isAdmin ? <AdminDelete /> : <Navigate to="/" />} />
+      <Route path="/admin/video" element={isAdmin ? <AdminVideo /> : <Navigate to="/" />} />
+      <Route
+        path="/admin/upload/:problemId"
+        element={isAdmin ? <AdminUpload /> : <Navigate to="/" />}
+      />
+      <Route path="*" element={<Navigate to="/" />} />
     </Routes>
-  </>
-  )
+  );
 }
 
 export default App;

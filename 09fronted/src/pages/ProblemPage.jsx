@@ -1,480 +1,947 @@
-import { useState, useEffect, useRef } from 'react';
-import { useForm } from 'react-hook-form';
-import Editor from '@monaco-editor/react';
-import { useParams } from 'react-router';
-import axiosClient from "../utils/axoisCLient"
-import SubmissionHistory from "../Components/SubmissionHistory"
-import ChatAI from '../Components/ChatAI';
+import { useState, useEffect, useRef, useMemo } from "react";
+import Editor from "@monaco-editor/react";
+import { NavLink, useNavigate, useParams } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
+import axiosClient from "../utils/axoisCLient";
+import { markProblemSolved } from "../authSlice";
+import SubmissionHistory from "../Components/SubmissionHistory";
+import ChatAI from "../Components/ChatAI";
+import Editorial from "../Components/Editorial";
+import AuthGateCard from "../Components/AuthGateCard";
+import { formatDifficultyLabel, getDifficultyBadge, getTopicByName } from "../utils/topics";
+import {
+  ArrowLeft,
+  Bot,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Code2,
+  Copy,
+  FileText,
+  History,
+  Lightbulb,
+  Play,
+  RotateCcw,
+  Send,
+  Terminal,
+  Video,
+  XCircle,
+} from "lucide-react";
 
+const LANGUAGE_META = {
+  javascript: { label: "JavaScript", monaco: "javascript", dbNames: ["javascript", "js"] },
+  cpp: { label: "C++", monaco: "cpp", dbNames: ["c++", "cpp"] },
+  java: { label: "Java", monaco: "java", dbNames: ["java"] },
+};
 
-
+function findCodeForLang(list, langKey, fieldName) {
+  if (!Array.isArray(list)) return "";
+  const targets = LANGUAGE_META[langKey]?.dbNames || [langKey];
+  const found = list.find((item) =>
+    targets.includes(String(item.language || "").toLowerCase())
+  );
+  return found?.[fieldName] ?? found?.initialCode ?? found?.initialcode ?? "";
+}
 
 const ProblemPage = () => {
+  const { problemId } = useParams();
+  const navigate = useNavigate();
+  const dispatch = useDispatch();
+  const { isAuthenticated } = useSelector((state) => state.auth);
+
   const [problem, setProblem] = useState(null);
-  const [selectedLanguage, setSelectedLanguage] = useState('javascript');
-  const [code, setCode] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [allProblems, setAllProblems] = useState([]);
+  const [selectedLanguage, setSelectedLanguage] = useState("javascript");
+  const [code, setCode] = useState("");
+  const [pageLoading, setPageLoading] = useState(true);
+  const [executing, setExecuting] = useState(false);
   const [runResult, setRunResult] = useState(null);
   const [submitResult, setSubmitResult] = useState(null);
-  const [activeLeftTab, setActiveLeftTab] = useState('description');
-  const [activeRightTab, setActiveRightTab] = useState('code');
-  const editorRef = useRef(null);
-  let {problemId}  = useParams();
+  const [activeLeftTab, setActiveLeftTab] = useState("description");
+  const [activeRightTab, setActiveRightTab] = useState("code");
+  const [selectedTestCaseIdx, setSelectedTestCaseIdx] = useState(0);
+  const [openHints, setOpenHints] = useState({});
+  const [solutionLang, setSolutionLang] = useState("javascript");
+  const [copiedSol, setCopiedSol] = useState(false);
+  const [submissionRefreshKey, setSubmissionRefreshKey] = useState(0);
+  const [fontSize, setFontSize] = useState(14);
+  const [splitPct, setSplitPct] = useState(48);
 
-  const { handleSubmit } = useForm();
+  const editorRef = useRef(null);
+  const draggingRef = useRef(false);
+  const selectedLangRef = useRef(selectedLanguage);
+  selectedLangRef.current = selectedLanguage;
 
   useEffect(() => {
+    axiosClient
+      .get("/problem/getAllproblem")
+      .then((res) => setAllProblems(Array.isArray(res.data) ? res.data : []))
+      .catch(() => {});
+  }, []);
+
+  const getInitialOrDraftCode = (prob, langKey) => {
+    try {
+      const saved = localStorage.getItem(`acecode_draft_${prob._id}_${langKey}`);
+      if (saved !== null) return saved;
+    } catch {
+      // ignore storage failures
+    }
+    return findCodeForLang(prob.startcode, langKey, "initialcode");
+  };
+
+  useEffect(() => {
+    let active = true;
     const fetchProblem = async () => {
-      setLoading(true);
+      setPageLoading(true);
+      setRunResult(null);
+      setSubmitResult(null);
+      setOpenHints({});
+      setSelectedTestCaseIdx(0);
       try {
-        
         const response = await axiosClient.get(`/problem/problemById/${problemId}`);
-        console.log("hello world")
-        console.log(response.data)
-        
-        const initialCode = response.data.startcode.find((sc) => {
-        
-        if (sc.language == "C++" && selectedLanguage == 'cpp')
-        return true;
-        else if (sc.language == "Java" && selectedLanguage == 'java')
-        return true;
-        else if (sc.language == "Javascript" && selectedLanguage == 'javascript')
-        return true;
-
-        return false;
-        })?.initialCode || 'Hello';
-
-        console.log(initialCode);
-        setProblem(response.data);
-        // console.log(response.data.startCode);
-        
-
-        console.log(initialCode);
-        setCode(initialCode);
-        setLoading(false);
-        
+        if (!active) return;
+        const data = response.data;
+        setProblem(data);
+        setCode(getInitialOrDraftCode(data, selectedLangRef.current));
       } catch (error) {
-        console.error('Error fetching problem:', error);
-        setLoading(false);
+        console.error("Error fetching problem:", error);
+      } finally {
+        if (active) setPageLoading(false);
       }
     };
-
     fetchProblem();
+    return () => {
+      active = false;
+    };
   }, [problemId]);
 
-  // Update code when language changes
   useEffect(() => {
     if (problem) {
-      const initialCode = problem.startcode.find(sc => sc.language === selectedLanguage)?.initialCode || '';
-      setCode(initialCode);
+      setCode(getInitialOrDraftCode(problem, selectedLanguage));
     }
   }, [selectedLanguage, problem]);
 
-  const handleEditorChange = (value) => {
-    setCode(value || '');
+  useEffect(() => {
+    const onMouseMove = (e) => {
+      if (!draggingRef.current) return;
+      const pct = (e.clientX / window.innerWidth) * 100;
+      if (pct >= 28 && pct <= 72) setSplitPct(pct);
+    };
+    const onMouseUp = () => {
+      draggingRef.current = false;
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
+
+  const { prevProblem, nextProblem } = useMemo(() => {
+    const idx = allProblems.findIndex((p) => p._id === problemId);
+    if (idx === -1) return { prevProblem: null, nextProblem: null };
+    return {
+      prevProblem: idx > 0 ? allProblems[idx - 1] : null,
+      nextProblem: idx + 1 < allProblems.length ? allProblems[idx + 1] : null,
+    };
+  }, [allProblems, problemId]);
+
+  const handleResetCode = () => {
+    if (!problem) return;
+    const starter = findCodeForLang(problem.startcode, selectedLanguage, "initialcode");
+    setCode(starter);
+    try {
+      localStorage.removeItem(`acecode_draft_${problem._id}_${selectedLanguage}`);
+    } catch {
+      // ignore
+    }
   };
 
-  const handleEditorDidMount = (editor) => {
-    editorRef.current = editor;
-  };
-
-  const handleLanguageChange = (language) => {
-    setSelectedLanguage(language);
+  const handleCodeChange = (val) => {
+    const next = val || "";
+    setCode(next);
+    if (problem?._id) {
+      try {
+        localStorage.setItem(`acecode_draft_${problem._id}_${selectedLanguage}`, next);
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handleRun = async () => {
-    setLoading(true);
+    setExecuting(true);
     setRunResult(null);
-    
+    setSelectedTestCaseIdx(0);
     try {
       const response = await axiosClient.post(`/submission/run/${problemId}`, {
         code,
-        language: selectedLanguage
+        language: selectedLanguage,
       });
-
       setRunResult(response.data);
-      setLoading(false);
-      setActiveRightTab('testcase');
-      
+      setActiveRightTab("testcase");
     } catch (error) {
-      console.error('Error running code:', error);
       setRunResult({
         success: false,
-        error: 'Internal server error'
+        error:
+          error.response?.data?.error ||
+          error.response?.data?.message ||
+          "Execution failed. Check your Judge0 API configuration or syntax.",
+        testCases: [],
       });
-      setLoading(false);
-      setActiveRightTab('testcase');
+      setActiveRightTab("testcase");
+    } finally {
+      setExecuting(false);
     }
   };
 
   const handleSubmitCode = async () => {
-    setLoading(true);
+    if (!isAuthenticated) {
+      setActiveRightTab("result");
+      return;
+    }
+    setExecuting(true);
     setSubmitResult(null);
-    
     try {
-        const response = await axiosClient.post(`/submission/submit/${problemId}`, {
-        code:code,
-        language: selectedLanguage
+      const response = await axiosClient.post(`/submission/submit/${problemId}`, {
+        code,
+        language: selectedLanguage,
       });
-
-       setSubmitResult(response.data);
-       setLoading(false);
-       setActiveRightTab('result');
-      
+      setSubmitResult(response.data);
+      setSubmissionRefreshKey((k) => k + 1);
+      if (response.data?.accepted) {
+        dispatch(markProblemSolved(problemId));
+      }
+      setActiveRightTab("result");
     } catch (error) {
-      console.error('Error submitting code:', error);
-      setSubmitResult(null);
-      setLoading(false);
-      setActiveRightTab('result');
+      const errData = error.response?.data;
+      setSubmitResult({
+        accepted: false,
+        status: errData?.status || "error",
+        error: errData?.error || errData?.message || "Submission failed",
+        passedTestCases: errData?.passedTestCases ?? 0,
+        totalTestCases: errData?.totalTestCases ?? 0,
+      });
+      setActiveRightTab("result");
+    } finally {
+      setExecuting(false);
     }
   };
 
-  const getLanguageForMonaco = (lang) => {
-    switch (lang) {
-      case 'javascript': return 'javascript';
-      case 'java': return 'java';
-      case 'cpp': return 'cpp';
-      default: return 'javascript';
-    }
+  const handleLoadPastCode = (pastCode, pastLang) => {
+    const lower = String(pastLang || "").toLowerCase();
+    const mapped = lower === "c++" || lower === "cpp" ? "cpp" : lower === "java" ? "java" : "javascript";
+    setSelectedLanguage(mapped);
+    setTimeout(() => setCode(pastCode), 0);
+    setActiveRightTab("code");
   };
 
-  const getDifficultyColor = (difficulty) => {
-    switch (difficulty) {
-      case 'easy': return 'text-green-500';
-      case 'medium': return 'text-yellow-500';
-      case 'hard': return 'text-red-500';
-      default: return 'text-gray-500';
-    }
-  };
+  const topicMeta = getTopicByName(problem?.tags);
 
-  if (loading && !problem) {
+  if (pageLoading) {
     return (
-      <div className="flex justify-center items-center min-h-screen">
-        <span className="loading loading-spinner loading-lg"></span>
+      <div className="min-h-screen bg-[#090d16] flex flex-col justify-center items-center gap-3 text-slate-300">
+        <span className="loading loading-spinner loading-lg text-indigo-400" />
+        <span className="text-sm">Loading problem workspace...</span>
       </div>
     );
   }
 
-  return (
-    <div className="h-screen flex bg-base-100">
-      {/* Left Panel */}
-      <div className="w-1/2 flex flex-col border-r border-base-300">
-        {/* Left Tabs */}
-        <div className="tabs tabs-bordered bg-base-200 px-4">
-          <button 
-            className={`tab ${activeLeftTab === 'description' ? 'tab-active' : ''}`}
-            onClick={() => setActiveLeftTab('description')}
-          >
-            Description
-          </button>
-          <button 
-            className={`tab ${activeLeftTab === 'editorial' ? 'tab-active' : ''}`}
-            onClick={() => setActiveLeftTab('editorial')}
-          >
-            Editorial
-          </button>
-          <button 
-            className={`tab ${activeLeftTab === 'solutions' ? 'tab-active' : ''}`}
-            onClick={() => setActiveLeftTab('solutions')}
-          >
-            Solutions
-          </button>
-          <button 
-            className={`tab ${activeLeftTab === 'submissions' ? 'tab-active' : ''}`}
-            onClick={() => setActiveLeftTab('submissions')}
-          >
-            Submissions
-          </button>
-           <button 
-            className={`tab ${activeLeftTab === 'chatAI' ? 'tab-active' : ''}`}
-            onClick={() => setActiveLeftTab('chatAI')}
-          >
-            ChatAI
-          </button>
-        </div>
-
-        {/* Left Content */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {problem && (
-            <>
-              {activeLeftTab === 'description' && (
-                <div>
-                  <div className="flex items-center gap-4 mb-6">
-                    <h1 className="text-2xl font-bold">{problem.title}</h1>
-                    <div className={`badge badge-outline ${getDifficultyColor(problem.difficulty)}`}>
-                      {problem.difficulty.charAt(0).toUpperCase() + problem.difficulty.slice(1)}
-                    </div>
-                    <div className="badge badge-primary">{problem.tags}</div>
-                  </div>
-
-                  <div className="prose max-w-none">
-                    <div className="whitespace-pre-wrap text-sm leading-relaxed">
-                      {problem.description}
-                    </div>
-                  </div>
-
-                  <div className="mt-8">
-                    <h3 className="text-lg font-semibold mb-4">Examples:</h3>
-                    <div className="space-y-4">
-                      {problem?.visibleTestCase?.map((example, index) => (
-                        <div key={index} className="bg-base-200 p-4 rounded-lg">
-                          <h4 className="font-semibold mb-2">Example {index + 1}:</h4>
-                          <div className="space-y-2 text-sm font-mono">
-                            <div><strong>Input:</strong> {example.input}</div>
-                            <div><strong>Output:</strong> {example.output}</div>
-                            <div><strong>Explanation:</strong> {example.explanation}</div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {activeLeftTab === 'editorial' && (
-                <div className="prose max-w-none">
-                  <h2 className="text-xl font-bold mb-4">Editorial</h2>
-                  <div className="whitespace-pre-wrap text-sm leading-relaxed">
-                    {'Editorial is here for the problem'}
-                  </div>
-                </div>
-              )}
-
-              {activeLeftTab === 'solutions' && (
-                <div>
-                  <h2 className="text-xl font-bold mb-4">Solutions</h2>
-                  <div className="space-y-6">
-                    {problem.referenceSolution?.map((solution, index) => (
-                      <div key={index} className="border border-base-300 rounded-lg">
-                        <div className="bg-base-200 px-4 py-2 rounded-t-lg">
-                          <h3 className="font-semibold">{problem?.title} - {solution?.language}</h3>
-                        </div>
-                        <div className="p-4">
-                          <pre className="bg-base-300 p-4 rounded text-sm overflow-x-auto">
-                            <code>{solution?.completeCode}</code>
-                          </pre>
-                        </div>
-                      </div>
-                    )) || <p className="text-gray-500">Solutions will be available after you solve the problem.</p>}
-                  </div>
-                </div>
-              )}
-
-              {activeLeftTab === 'submissions' && (
-                <div>
-                  <h2 className="text-xl font-bold mb-4">My Submissions</h2>
-                  <div className="text-gray-500">
-                  <SubmissionHistory problemId={problemId} />
-                  </div>
-                </div>
-              )}
-
-                            {activeLeftTab === 'chatAI' && (
-                <div className="prose max-w-none">
-                  <h2 className="text-xl font-bold mb-4">CHAT WITH AI </h2>
-                  <div className="whitespace-pre-wrap text-sm leading-relaxed">
-                 <ChatAI problem={problem}></ChatAI>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+  if (!problem) {
+    return (
+      <div className="min-h-screen bg-[#090d16] flex flex-col justify-center items-center gap-4 text-slate-200 p-6">
+        <p className="text-lg font-semibold">Problem not found</p>
+        <NavLink to="/" className="btn btn-primary btn-sm">
+          Back to Problems
+        </NavLink>
       </div>
+    );
+  }
 
-      {/* Right Panel */}
-      <div className="w-1/2 flex flex-col">
-        {/* Right Tabs */}
-        <div className="tabs tabs-bordered bg-base-200 px-4">
-          <button 
-            className={`tab ${activeRightTab === 'code' ? 'tab-active' : ''}`}
-            onClick={() => setActiveRightTab('code')}
+  const solutionCode = findCodeForLang(problem.referenceSolution, solutionLang, "completeCode");
+
+  return (
+    <div className="h-screen flex flex-col bg-[#090d16] text-slate-100 overflow-hidden">
+      {/* Top IDE Workspace Bar */}
+      <header className="h-13 shrink-0 px-3 sm:px-4 border-b border-white/10 bg-[#0b101b] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <NavLink
+            to="/"
+            className="btn btn-xs h-8 px-2.5 bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 rounded-lg gap-1"
           >
-            Code
-          </button>
-          <button 
-            className={`tab ${activeRightTab === 'testcase' ? 'tab-active' : ''}`}
-            onClick={() => setActiveRightTab('testcase')}
-          >
-            Testcase
-          </button>
-          <button 
-            className={`tab ${activeRightTab === 'result' ? 'tab-active' : ''}`}
-            onClick={() => setActiveRightTab('result')}
-          >
-            Result
-          </button>
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Problems</span>
+          </NavLink>
+
+          <div className="flex items-center gap-1">
+            <button
+              disabled={!prevProblem}
+              onClick={() => prevProblem && navigate(`/problem/${prevProblem._id}`)}
+              className="btn btn-xs h-8 w-8 p-0 bg-white/5 border-white/10 text-slate-300 disabled:opacity-30 rounded-lg"
+              title="Previous Problem"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              disabled={!nextProblem}
+              onClick={() => nextProblem && navigate(`/problem/${nextProblem._id}`)}
+              className="btn btn-xs h-8 w-8 p-0 bg-white/5 border-white/10 text-slate-300 disabled:opacity-30 rounded-lg"
+              title="Next Problem"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-mono text-xs text-slate-400 shrink-0">
+              #{problem.problemNumber || "—"}
+            </span>
+            <h1 className="font-bold text-sm sm:text-base text-white truncate">
+              {problem.title}
+            </h1>
+            <span
+              className={`hidden md:inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${getDifficultyBadge(
+                problem.difficulty
+              )}`}
+            >
+              {formatDifficultyLabel(problem.difficulty)}
+            </span>
+            {topicMeta && (
+              <NavLink
+                to={`/topics/${topicMeta.slug}`}
+                className={`hidden lg:inline-flex px-2 py-0.5 rounded-full text-[11px] border ${topicMeta.pill}`}
+              >
+                {problem.tags}
+              </NavLink>
+            )}
+          </div>
         </div>
 
-        {/* Right Content */}
-        <div className="flex-1 flex flex-col">
-          {activeRightTab === 'code' && (
-            <div className="flex-1 flex flex-col">
-              {/* Language Selector */}
-              <div className="flex justify-between items-center p-4 border-b border-base-300">
-                <div className="flex gap-2">
-                  {['javascript', 'java', 'cpp'].map((lang) => (
-                    <button
-                      key={lang}
-                      className={`btn btn-sm ${selectedLanguage === lang ? 'btn-primary' : 'btn-ghost'}`}
-                      onClick={() => handleLanguageChange(lang)}
+        <div className="flex items-center gap-2 shrink-0">
+          {!isAuthenticated && (
+            <NavLink
+              to="/signup"
+              state={{ from: `/problem/${problemId}` }}
+              className="hidden sm:inline-flex btn btn-xs h-8 px-3 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300"
+            >
+              Sign Up
+            </NavLink>
+          )}
+          <button
+            onClick={handleRun}
+            disabled={executing}
+            className="btn btn-xs h-8 px-3 rounded-lg bg-white/10 hover:bg-white/15 border-white/10 text-slate-100 gap-1.5"
+          >
+            {executing ? (
+              <span className="loading loading-spinner loading-xs" />
+            ) : (
+              <Play className="w-3.5 h-3.5 text-emerald-400" />
+            )}
+            Run
+          </button>
+          <button
+            onClick={handleSubmitCode}
+            disabled={executing}
+            className="btn btn-xs h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 border-0 text-white font-semibold gap-1.5"
+          >
+            {executing ? (
+              <span className="loading loading-spinner loading-xs" />
+            ) : (
+              <Send className="w-3.5 h-3.5" />
+            )}
+            Submit
+          </button>
+        </div>
+      </header>
+
+      {/* Split Workspace */}
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+        {/* Left Panel */}
+        <div
+          className="flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-white/10 bg-[#0d121d] w-full lg:w-[var(--left-pane-width)]"
+          style={{ "--left-pane-width": `${splitPct}%` }}
+        >
+          {/* Left Tabs */}
+          <div className="px-3 pt-2 border-b border-white/10 bg-[#0b101b] flex items-center gap-1 overflow-x-auto shrink-0">
+            {[
+              { id: "description", label: "Description", icon: FileText },
+              { id: "editorial", label: "Editorial & Video", icon: Video },
+              { id: "solutions", label: "Solutions", icon: Code2 },
+              { id: "submissions", label: "Submissions", icon: History },
+              { id: "chatAI", label: "AI Tutor", icon: Bot },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeLeftTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveLeftTab(tab.id)}
+                  className={`px-3 py-2 text-xs font-medium rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    active
+                      ? "border-indigo-500 text-white bg-white/[0.04]"
+                      : "border-transparent text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Left Content */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-6">
+            {activeLeftTab === "description" && (
+              <div className="space-y-6">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${getDifficultyBadge(
+                        problem.difficulty
+                      )}`}
                     >
-                      {lang === 'cpp' ? 'C++' : lang === 'javascript' ? 'JavaScript' : 'Java'}
-                    </button>
+                      {formatDifficultyLabel(problem.difficulty)}
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs border ${
+                        topicMeta?.pill || "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
+                      }`}
+                    >
+                      {problem.tags}
+                    </span>
+                    {problem.subTags?.map((st) => (
+                      <span
+                        key={st}
+                        className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[11px] text-slate-300"
+                      >
+                        {st}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
+                    {problem.description}
+                  </div>
+                </div>
+
+                {/* Examples */}
+                <div className="space-y-3">
+                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                    Examples
+                  </h3>
+                  {(problem.visiableTestCase || []).map((example, index) => (
+                    <div
+                      key={index}
+                      className="rounded-xl border border-white/10 bg-[#0b101b] p-4 space-y-2 text-xs font-mono"
+                    >
+                      <div className="text-indigo-300 font-sans font-semibold text-xs mb-1">
+                        Example {index + 1}
+                      </div>
+                      <div>
+                        <span className="text-slate-400">Input:</span>
+                        <pre className="mt-1 p-2.5 rounded-lg bg-white/[0.03] text-slate-200 whitespace-pre-wrap">
+                          {example.input}
+                        </pre>
+                      </div>
+                      <div>
+                        <span className="text-slate-400">Output:</span>
+                        <pre className="mt-1 p-2.5 rounded-lg bg-white/[0.03] text-emerald-300 whitespace-pre-wrap">
+                          {example.output}
+                        </pre>
+                      </div>
+                      {example.explanation && (
+                        <div className="font-sans text-slate-400 pt-1">
+                          <span className="text-slate-300 font-medium">Explanation: </span>
+                          {example.explanation}
+                        </div>
+                      )}
+                    </div>
                   ))}
                 </div>
-              </div>
 
-              {/* Monaco Editor */}
-              <div className="flex-1">
-                <Editor
-                  height="100%"
-                  language={getLanguageForMonaco(selectedLanguage)}
-                  value={code}
-                  onChange={handleEditorChange}
-                  onMount={handleEditorDidMount}
-                  theme="vs-dark"
-                  options={{
-                    fontSize: 14,
-                    minimap: { enabled: false },
-                    scrollBeyondLastLine: false,
-                    automaticLayout: true,
-                    tabSize: 2,
-                    insertSpaces: true,
-                    wordWrap: 'on',
-                    lineNumbers: 'on',
-                    glyphMargin: false,
-                    folding: true,
-                    lineDecorationsWidth: 10,
-                    lineNumbersMinChars: 3,
-                    renderLineHighlight: 'line',
-                    selectOnLineNumbers: true,
-                    roundedSelection: false,
-                    readOnly: false,
-                    cursorStyle: 'line',
-                    mouseWheelZoom: true,
-                  }}
+                {/* Constraints */}
+                {problem.constraints?.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                      Constraints
+                    </h3>
+                    <ul className="space-y-1.5 text-xs font-mono text-slate-300">
+                      {problem.constraints.map((c, idx) => (
+                        <li
+                          key={idx}
+                          className="px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/5"
+                        >
+                          {c}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Progressive Hints */}
+                {problem.hints?.length > 0 && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                      <Lightbulb className="w-4 h-4 text-amber-400" />
+                      Hints
+                    </h3>
+                    {problem.hints.map((hint, idx) => {
+                      const isOpen = !!openHints[idx];
+                      return (
+                        <div
+                          key={idx}
+                          className="rounded-xl border border-white/10 bg-white/[0.02] overflow-hidden"
+                        >
+                          <button
+                            onClick={() =>
+                              setOpenHints((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                            }
+                            className="w-full px-4 py-2.5 text-left text-xs font-semibold text-slate-200 flex items-center justify-between cursor-pointer hover:bg-white/[0.03]"
+                          >
+                            <span>Hint {idx + 1}</span>
+                            <ChevronDown
+                              className={`w-4 h-4 transition-transform ${
+                                isOpen ? "rotate-180" : ""
+                              }`}
+                            />
+                          </button>
+                          {isOpen && (
+                            <div className="px-4 pb-3 text-xs text-slate-300 leading-relaxed border-t border-white/5 pt-2.5">
+                              {hint}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeLeftTab === "editorial" && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-lg font-bold text-white mb-1">
+                    Video &amp; Approach Editorial
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Watch the solution walkthrough and study the optimal complexity breakdown.
+                  </p>
+                </div>
+
+                {isAuthenticated ? (
+                  <>
+                    <Editorial
+                      problem={problem}
+                      secureUrl={problem.secureUrl}
+                      thumbnailUrl={problem.thumbnailUrl}
+                      duration={problem.duration}
+                    />
+
+                    {problem.editorial && (
+                      <div className="p-4 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
+                        <h3 className="text-sm font-bold text-white">Written Explanation</h3>
+                        <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">
+                          {problem.editorial}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <AuthGateCard
+                    title="Sign up to watch solution videos"
+                    description="Create a free account or sign in to watch HD solution videos and interactive step-by-step walkthroughs."
+                  />
+                )}
+              </div>
+            )}
+
+            {activeLeftTab === "solutions" && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-3">
+                  <h2 className="text-lg font-bold text-white">Reference Solutions</h2>
+                  <div className="flex gap-1.5">
+                    {Object.entries(LANGUAGE_META).map(([key, meta]) => (
+                      <button
+                        key={key}
+                        onClick={() => setSolutionLang(key)}
+                        className={`btn btn-xs rounded-lg ${
+                          solutionLang === key
+                            ? "bg-indigo-600 border-indigo-500 text-white"
+                            : "bg-white/5 border-white/10 text-slate-300"
+                        }`}
+                      >
+                        {meta.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {solutionCode ? (
+                  <div className="rounded-xl border border-white/10 bg-[#090d16] overflow-hidden">
+                    <div className="px-4 py-2.5 border-b border-white/10 bg-white/[0.03] flex items-center justify-between">
+                      <span className="text-xs font-mono text-slate-300">
+                        {LANGUAGE_META[solutionLang].label} Reference Solution
+                      </span>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(solutionCode);
+                          setCopiedSol(true);
+                          setTimeout(() => setCopiedSol(false), 1800);
+                        }}
+                        className="btn btn-xs bg-white/5 border-white/10 text-slate-200 gap-1"
+                      >
+                        {copiedSol ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" /> Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <pre className="p-4 text-xs font-mono text-slate-100 overflow-x-auto leading-relaxed">
+                      <code>{solutionCode}</code>
+                    </pre>
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-400">
+                    No reference solution available for this language.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {activeLeftTab === "submissions" && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-bold text-white">Submission History</h2>
+                {isAuthenticated ? (
+                  <SubmissionHistory
+                    problemId={problemId}
+                    refreshKey={submissionRefreshKey}
+                    onLoadCode={handleLoadPastCode}
+                  />
+                ) : (
+                  <AuthGateCard
+                    title="Sign up to track your submissions"
+                    description="Create a free account or sign in to submit solutions and review your past attempts."
+                  />
+                )}
+              </div>
+            )}
+
+            {activeLeftTab === "chatAI" &&
+              (isAuthenticated ? (
+                <ChatAI
+                  problem={problem}
+                  userCode={code}
+                  selectedLanguage={selectedLanguage}
                 />
-              </div>
+              ) : (
+                <AuthGateCard
+                  title="Sign up to chat with the AI DSA Tutor"
+                  description="Create a free account or sign in to get context-aware hints, debugging feedback, and complexity analysis powered by Gemini."
+                />
+              ))}
+          </div>
+        </div>
 
-              {/* Action Buttons */}
-              <div className="p-4 border-t border-base-300 flex justify-between">
-                <div className="flex gap-2">
-                  <button 
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setActiveRightTab('testcase')}
-                  >
-                    Console
-                  </button>
-                </div>
-                <div className="flex gap-2">
+        {/* Resizable Divider */}
+        <div
+          onMouseDown={() => {
+            draggingRef.current = true;
+          }}
+          className="hidden lg:block w-1.5 bg-white/5 hover:bg-indigo-500/60 cursor-col-resize transition-colors shrink-0"
+          title="Drag to resize panels"
+        />
+
+        {/* Right Panel: Editor + Testcase/Result */}
+        <div className="flex-1 flex flex-col min-h-0 bg-[#0b101b]">
+          <div className="px-3 pt-2 border-b border-white/10 bg-[#0b101b] flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-1">
+              {[
+                { id: "code", label: "Code Editor", icon: Code2 },
+                { id: "testcase", label: "Test Results", icon: Terminal },
+                { id: "result", label: "Submission Result", icon: CheckCircle2 },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = activeRightTab === tab.id;
+                return (
                   <button
-                    className={`btn btn-outline btn-sm ${loading ? 'loading' : ''}`}
-                    onClick={handleRun}
-                    disabled={loading}
+                    key={tab.id}
+                    onClick={() => setActiveRightTab(tab.id)}
+                    className={`px-3 py-2 text-xs font-medium rounded-t-lg border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
+                      active
+                        ? "border-indigo-500 text-white bg-white/[0.04]"
+                        : "border-transparent text-slate-400 hover:text-slate-200"
+                    }`}
                   >
-                    Run
+                    <Icon className="w-3.5 h-3.5" />
+                    {tab.label}
                   </button>
-                  <button
-                    className={`btn btn-primary btn-sm ${loading ? 'loading' : ''}`}
-                    onClick={handleSubmitCode}
-                    disabled={loading}
-                  >
-                    Submit
-                  </button>
-                </div>
-              </div>
+                );
+              })}
             </div>
-          )}
+          </div>
 
-          {activeRightTab === 'testcase' && (
-            <div className="flex-1 p-4 overflow-y-auto">
-              <h3 className="font-semibold mb-4">Test Results</h3>
-              {runResult ? (
-                <div className={`alert ${runResult.success ? 'alert-success' : 'alert-error'} mb-4`}>
-                  <div>
-                    {runResult.success ? (
-                      <div>
-                        <h4 className="font-bold">✅ All test cases passed!</h4>
-                        <p className="text-sm mt-2">Runtime: {runResult.runtime+" sec"}</p>
-                        <p className="text-sm">Memory: {runResult.memory+" KB"}</p>
-                        
-                        <div className="mt-4 space-y-2">
-                          {runResult.testCases.map((tc, i) => (
-                            <div key={i} className="bg-base-100 p-3 rounded text-xs">
-                              <div className="font-mono">
-                                <div><strong>Input:</strong> {tc.stdin}</div>
-                                <div><strong>Expected:</strong> {tc.expected_output}</div>
-                                <div><strong>Output:</strong> {tc.stdout}</div>
-                                <div className={'text-green-600'}>
-                                  {'✓ Passed'}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <h4 className="font-bold">❌ Error</h4>
-                        <div className="mt-4 space-y-2">
-                          {runResult.testCases.map((tc, i) => (
-                            <div key={i} className="bg-base-100 p-3 rounded text-xs">
-                              <div className="font-mono">
-                                <div><strong>Input:</strong> {tc.stdin}</div>
-                                <div><strong>Expected:</strong> {tc.expected_output}</div>
-                                <div><strong>Output:</strong> {tc.stdout}</div>
-                                <div className={tc.status_id==3 ? 'text-green-600' : 'text-red-600'}>
-                                  {tc.status_id==3 ? '✓ Passed' : '✗ Failed'}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+          <div className="flex-1 flex flex-col min-h-0">
+            {activeRightTab === "code" && (
+              <div className="flex-1 flex flex-col min-h-0">
+                {/* Editor Toolbar */}
+                <div className="px-4 py-2.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 bg-[#0d1320] shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    {Object.entries(LANGUAGE_META).map(([key, meta]) => (
+                      <button
+                        key={key}
+                        onClick={() => setSelectedLanguage(key)}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          selectedLanguage === key
+                            ? "bg-indigo-600 text-white"
+                            : "bg-white/5 text-slate-300 hover:bg-white/10"
+                        }`}
+                      >
+                        {meta.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={fontSize}
+                      onChange={(e) => setFontSize(Number(e.target.value))}
+                      className="select select-xs bg-white/5 border-white/10 text-slate-300 rounded-lg"
+                      title="Font Size"
+                    >
+                      {[12, 13, 14, 15, 16, 18].map((sz) => (
+                        <option key={sz} value={sz}>
+                          {sz}px
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={handleResetCode}
+                      className="btn btn-xs bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 gap-1 rounded-lg"
+                      title="Reset to starter code"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Reset
+                    </button>
                   </div>
                 </div>
-              ) : (
-                <div className="text-gray-500">
-                  Click "Run" to test your code with the example test cases.
-                </div>
-              )}
-            </div>
-          )}
 
-          {activeRightTab === 'result' && (
-            <div className="flex-1 p-4 overflow-y-auto">
-              <h3 className="font-semibold mb-4">Submission Result</h3>
-              {submitResult ? (
-                <div className={`alert ${submitResult.accepted ? 'alert-success' : 'alert-error'}`}>
-                  <div>
+                <div className="flex-1 min-h-0">
+                  <Editor
+                    height="100%"
+                    language={LANGUAGE_META[selectedLanguage].monaco}
+                    value={code}
+                    onChange={handleCodeChange}
+                    onMount={(editor) => {
+                      editorRef.current = editor;
+                    }}
+                    theme="vs-dark"
+                    options={{
+                      fontSize,
+                      fontFamily: "'JetBrains Mono', monospace",
+                      minimap: { enabled: false },
+                      scrollBeyondLastLine: false,
+                      automaticLayout: true,
+                      tabSize: 2,
+                      insertSpaces: true,
+                      wordWrap: "on",
+                      padding: { top: 14 },
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {activeRightTab === "testcase" && (
+              <div className="flex-1 p-5 overflow-y-auto space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-white text-base">Run Code Results</h3>
+                  {runResult && (
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                        runResult.success
+                          ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                          : "bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                      }`}
+                    >
+                      {runResult.success ? "All Sample Cases Passed" : "Sample Case Failed"}
+                    </span>
+                  )}
+                </div>
+
+                {runResult ? (
+                  <div className="space-y-4">
+                    {runResult.error && (
+                      <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-mono whitespace-pre-wrap">
+                        {runResult.error}
+                      </div>
+                    )}
+
+                    {(runResult.runtime !== undefined || runResult.memory !== undefined) && (
+                      <div className="flex gap-3 text-xs text-slate-300">
+                        <span className="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 font-mono">
+                          Runtime: {runResult.runtime ?? 0}s
+                        </span>
+                        <span className="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 font-mono">
+                          Memory: {runResult.memory ?? 0} KB
+                        </span>
+                      </div>
+                    )}
+
+                    {Array.isArray(runResult.testCases) && runResult.testCases.length > 0 && (
+                      <>
+                        <div className="flex gap-2 flex-wrap">
+                          {runResult.testCases.map((tc, i) => (
+                            <button
+                              key={i}
+                              onClick={() => setSelectedTestCaseIdx(i)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-mono border flex items-center gap-1.5 cursor-pointer ${
+                                selectedTestCaseIdx === i
+                                  ? "bg-indigo-600/25 border-indigo-500 text-white"
+                                  : "bg-white/5 border-white/10 text-slate-300"
+                              }`}
+                            >
+                              {tc.status_id === 3 ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <XCircle className="w-3.5 h-3.5 text-rose-400" />
+                              )}
+                              Case {i + 1}
+                            </button>
+                          ))}
+                        </div>
+
+                        {runResult.testCases[selectedTestCaseIdx] && (
+                          <div className="rounded-xl border border-white/10 bg-[#090d16] p-4 space-y-3 text-xs font-mono">
+                            <div>
+                              <div className="text-slate-400 mb-1">Input</div>
+                              <pre className="p-2.5 rounded-lg bg-white/[0.04] text-slate-200 whitespace-pre-wrap">
+                                {runResult.testCases[selectedTestCaseIdx].stdin}
+                              </pre>
+                            </div>
+                            <div>
+                              <div className="text-slate-400 mb-1">Expected Output</div>
+                              <pre className="p-2.5 rounded-lg bg-white/[0.04] text-emerald-300 whitespace-pre-wrap">
+                                {runResult.testCases[selectedTestCaseIdx].expected_output}
+                              </pre>
+                            </div>
+                            <div>
+                              <div className="text-slate-400 mb-1">Your Output</div>
+                              <pre
+                                className={`p-2.5 rounded-lg bg-white/[0.04] whitespace-pre-wrap ${
+                                  runResult.testCases[selectedTestCaseIdx].status_id === 3
+                                    ? "text-emerald-300"
+                                    : "text-rose-300"
+                                }`}
+                              >
+                                {runResult.testCases[selectedTestCaseIdx].stdout || "(empty)"}
+                              </pre>
+                            </div>
+                            {(runResult.testCases[selectedTestCaseIdx].stderr ||
+                              runResult.testCases[selectedTestCaseIdx].compile_output) && (
+                              <div>
+                                <div className="text-rose-400 mb-1">Compiler / Stderr</div>
+                                <pre className="p-2.5 rounded-lg bg-rose-500/10 text-rose-300 whitespace-pre-wrap">
+                                  {runResult.testCases[selectedTestCaseIdx].compile_output ||
+                                    runResult.testCases[selectedTestCaseIdx].stderr}
+                                </pre>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-10 text-center rounded-xl border border-white/10 bg-white/[0.02] text-sm text-slate-400">
+                    Click <span className="text-white font-semibold">Run</span> to execute your code against the visible sample test cases.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeRightTab === "result" && (
+              <div className="flex-1 p-5 overflow-y-auto space-y-4">
+                <h3 className="font-bold text-white text-base">Submission Verdict</h3>
+
+                {!isAuthenticated ? (
+                  <AuthGateCard
+                    title="Sign up to submit your solution"
+                    description="You can read problems and write & run code freely. Create a free account or sign in to submit against hidden test cases and save your solved progress."
+                  />
+                ) : submitResult ? (
+                  <div
+                    className={`rounded-2xl border p-6 space-y-4 ${
+                      submitResult.accepted
+                        ? "bg-emerald-500/10 border-emerald-500/30"
+                        : "bg-rose-500/10 border-rose-500/30"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {submitResult.accepted ? (
+                        <CheckCircle2 className="w-7 h-7 text-emerald-400" />
+                      ) : (
+                        <XCircle className="w-7 h-7 text-rose-400" />
+                      )}
+                      <div>
+                        <h4
+                          className={`text-xl font-bold ${
+                            submitResult.accepted ? "text-emerald-300" : "text-rose-300"
+                          }`}
+                        >
+                          {submitResult.accepted
+                            ? "Accepted!"
+                            : submitResult.status === "error"
+                            ? "Runtime / Compile Error"
+                            : "Wrong Answer"}
+                        </h4>
+                        <p className="text-xs text-slate-300 mt-0.5">
+                          Passed {submitResult.passedTestCases} / {submitResult.totalTestCases} hidden test cases
+                        </p>
+                      </div>
+                    </div>
+
                     {submitResult.accepted ? (
-                      <div>
-                        <h4 className="font-bold text-lg">🎉 Accepted</h4>
-                        <div className="mt-4 space-y-2">
-                          <p>Test Cases Passed: {submitResult.passedTestCases}/{submitResult.totalTestCases}</p>
-                          <p>Runtime: {submitResult.runtime + " sec"}</p>
-                          <p>Memory: {submitResult.memory + "KB"} </p>
+                      <div className="grid grid-cols-2 gap-3 pt-2">
+                        <div className="p-3.5 rounded-xl bg-black/30 border border-white/10">
+                          <div className="text-xs text-slate-400 flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-cyan-400" /> Runtime
+                          </div>
+                          <div className="text-lg font-mono font-bold text-white mt-1">
+                            {submitResult.runtime ?? 0} s
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-black/30 border border-white/10">
+                          <div className="text-xs text-slate-400">Memory</div>
+                          <div className="text-lg font-mono font-bold text-white mt-1">
+                            {submitResult.memory ?? 0} KB
+                          </div>
                         </div>
                       </div>
                     ) : (
-                      <div>
-                        <h4 className="font-bold text-lg">❌ {submitResult.error}</h4>
-                        <div className="mt-4 space-y-2">
-                          <p>Test Cases Passed: {submitResult.passedTestCases}/{submitResult.totalTestCases}</p>
-                        </div>
-                      </div>
+                      submitResult.error && (
+                        <pre className="p-3.5 rounded-xl bg-black/40 border border-rose-500/20 text-xs font-mono text-rose-200 whitespace-pre-wrap">
+                          {submitResult.error}
+                        </pre>
+                      )
                     )}
                   </div>
-                </div>
-              ) : (
-                <div className="text-gray-500">
-                  Click "Submit" to submit your solution for evaluation.
-                </div>
-              )}
-            </div>
-          )}
+                ) : (
+                  <div className="p-10 text-center rounded-xl border border-white/10 bg-white/[0.02] text-sm text-slate-400">
+                    Click <span className="text-emerald-400 font-semibold">Submit</span> to evaluate your solution against all hidden edge-case tests.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

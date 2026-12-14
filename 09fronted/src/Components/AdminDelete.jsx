@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react';
-import axiosClient from '../utils/axoisCLient'
+import { useEffect, useState } from "react";
+import { NavLink } from "react-router-dom";
+import axiosClient from "../utils/axoisCLient";
+import Navbar from "./Navbar";
+import { formatDifficultyLabel, getDifficultyBadge } from "../utils/topics";
+import { ArrowLeft, Search, Trash2 } from "lucide-react";
 
 const AdminDelete = () => {
   const [problems, setProblems] = useState([]);
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-
 
   useEffect(() => {
     fetchProblems();
@@ -14,103 +18,113 @@ const AdminDelete = () => {
   const fetchProblems = async () => {
     try {
       setLoading(true);
-      const { data } = await axiosClient.get('/problem/getAllProblem');
-      setProblems(data);
+      const { data } = await axiosClient.get("/problem/getAllproblem");
+      setProblems(Array.isArray(data) ? data : []);
+      setError(null);
     } catch (err) {
-      setError('Failed to fetch problems');
-      console.error(err);
+      setError(err.response?.data?.message || "Failed to fetch problems");
     } finally {
       setLoading(false);
     }
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this problem?')) return;
-    
+    if (!window.confirm("Are you sure you want to delete this problem?")) return;
     try {
       await axiosClient.delete(`/problem/delete/${id}`);
-      setProblems(problems.filter(problem => problem._id !== id));
+      setProblems((prev) => prev.filter((problem) => problem._id !== id));
     } catch (err) {
-      setError('Failed to delete problem');
-      console.error(err);
+      setError(err.response?.data?.message || "Failed to delete problem");
     }
   };
 
-
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center h-64">
-        <span className="loading loading-spinner loading-lg"></span>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="alert alert-error shadow-lg my-4">
-        <div>
-          <svg xmlns="http://www.w3.org/2000/svg" className="stroke-current flex-shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <span>{error}</span>
-        </div>
-      </div>
-    );
-  }
+  const filtered = problems.filter(
+    (p) =>
+      p.title.toLowerCase().includes(search.toLowerCase()) ||
+      p.tags?.toLowerCase().includes(search.toLowerCase())
+  );
 
   return (
-    <div className="container mx-auto p-4">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-3xl font-bold">Delete Problems</h1>
-      </div>
+    <div className="min-h-screen bg-[#090d16] text-slate-100">
+      <Navbar />
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <NavLink
+              to="/admin"
+              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white mb-2"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Admin
+            </NavLink>
+            <h1 className="text-2xl font-bold text-white">Delete Problems</h1>
+          </div>
 
-      <div className="overflow-x-auto">
-        <table className="table table-zebra w-full">
-          <thead>
-            <tr>
-              <th className="w-1/12">#</th>
-              <th className="w-4/12">Title</th>
-              <th className="w-2/12">Difficulty</th>
-              <th className="w-3/12">Tags</th>
-              <th className="w-2/12">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {problems.map((problem, index) => (
-              <tr key={problem._id}>
-                <th>{index + 1}</th>
-                <td>{problem.title}</td>
-                <td>
-                  <span className={`badge ${
-                    problem.difficulty === 'Easy' 
-                      ? 'badge-success' 
-                      : problem.difficulty === 'Medium' 
-                        ? 'badge-warning' 
-                        : 'badge-error'
-                  }`}>
-                    {problem.difficulty}
-                  </span>
-                </td>
-                <td>
-                  <span className="badge badge-outline">
-                    {problem.tags}
-                  </span>
-                </td>
-                <td>
-                  <div className="flex space-x-2">
-                    <button 
-                      onClick={() => handleDelete(problem._id)}
-                      className="btn btn-sm btn-error"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search problem..."
+              className="input input-sm input-bordered w-full pl-9 bg-[#111827] border-white/10 text-white"
+            />
+          </div>
+        </div>
+
+        {error && (
+          <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex justify-center py-20">
+            <span className="loading loading-spinner loading-lg text-indigo-400" />
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-white/10 bg-[#111827]/85 overflow-x-auto">
+            <table className="w-full text-left text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-white/10 text-xs uppercase text-slate-400 bg-white/[0.02]">
+                  <th className="py-3 px-4">#</th>
+                  <th className="py-3 px-4">Title</th>
+                  <th className="py-3 px-4">Difficulty</th>
+                  <th className="py-3 px-4">Topic</th>
+                  <th className="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {filtered.map((problem, index) => (
+                  <tr key={problem._id} className="hover:bg-white/[0.02]">
+                    <td className="py-3 px-4 font-mono text-xs text-slate-400">
+                      {problem.problemNumber || index + 1}
+                    </td>
+                    <td className="py-3 px-4 font-medium text-white">{problem.title}</td>
+                    <td className="py-3 px-4">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs ${getDifficultyBadge(
+                          problem.difficulty
+                        )}`}
+                      >
+                        {formatDifficultyLabel(problem.difficulty)}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-300">{problem.tags}</td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        onClick={() => handleDelete(problem._id)}
+                        className="btn btn-xs bg-rose-600 hover:bg-rose-500 border-0 text-white gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" /> Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </main>
     </div>
   );
 };

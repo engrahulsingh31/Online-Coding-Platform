@@ -1,12 +1,50 @@
-import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
-import axiosClient from '../src/utils/axoisCLient'
+import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import axiosClient from "./utils/axoisCLient";
 
 export const registerUser = createAsyncThunk(
-  'auth/register',
+  "auth/register",
   async (userData, { rejectWithValue }) => {
     try {
-    const response =  await axiosClient.post('/user/register', userData);
-    return response.data.user;
+      const response = await axiosClient.post("/user/register", userData);
+      return response.data.user;
+    } catch (error) {
+      return rejectWithValue({
+        message:
+          error.response?.data?.message ||
+          (error.code === "ERR_NETWORK"
+            ? "Cannot reach backend server on port 5000. Make sure the backend is running."
+            : error.message),
+        status: error.response?.status,
+      });
+    }
+  }
+);
+
+export const loginUser = createAsyncThunk(
+  "auth/login",
+  async (credentials, { rejectWithValue }) => {
+    try {
+      const response = await axiosClient.post("/user/login", credentials);
+      return response.data.user;
+    } catch (error) {
+      return rejectWithValue({
+        message:
+          error.response?.data?.message ||
+          (error.code === "ERR_NETWORK"
+            ? "Cannot reach backend server on port 5000. Make sure the backend is running."
+            : error.message),
+        status: error.response?.status,
+      });
+    }
+  }
+);
+
+export const checkAuth = createAsyncThunk(
+  "auth/check",
+  async (_, { rejectWithValue }) => {
+    try {
+      const { data } = await axiosClient.get("/user/check");
+      return data.user;
     } catch (error) {
       return rejectWithValue({
         message: error.response?.data?.message || error.message,
@@ -16,47 +54,14 @@ export const registerUser = createAsyncThunk(
   }
 );
 
-
-export const loginUser = createAsyncThunk(
-  'auth/login',
-  async (credentials, { rejectWithValue }) => {
-    try {
-      const response = await axiosClient.post('/user/login', credentials);
-      return response.data.user;
-    } catch (error) {
-       return rejectWithValue({
-        message: error.response?.data?.message || error.message,
-        status: error.response?.status,
-      });
-    }
-  }
-);
-
-export const checkAuth = createAsyncThunk(
-  'auth/check',
-  async (_, { rejectWithValue }) => {
-    try {
-      const { data } = await axiosClient.get('/user/check');
-      console.log("Token in check response:", data);
-
-      return data.user;
-    } catch (error) {
-        return rejectWithValue({
-        message: error.response?.data?.message || error.message,
-        status: error.response?.status,
-      });
-    }
-  }
-);
-
 export const logoutUser = createAsyncThunk(
-  'auth/logout',
+  "auth/logout",
   async (_, { rejectWithValue }) => {
     try {
-      await axiosClient.post('/logout');
+      await axiosClient.post("/user/logout");
       return null;
     } catch (error) {
-        return rejectWithValue({
+      return rejectWithValue({
         message: error.response?.data?.message || error.message,
         status: error.response?.status,
       });
@@ -65,18 +70,29 @@ export const logoutUser = createAsyncThunk(
 );
 
 const authSlice = createSlice({
-  name: 'auth',
+  name: "auth",
   initialState: {
     user: null,
     isAuthenticated: false,
+    checkingAuth: true,
     loading: false,
-    error: null
+    error: null,
   },
   reducers: {
+    clearAuthError(state) {
+      state.error = null;
+    },
+    markProblemSolved(state, action) {
+      if (state.user) {
+        const solved = state.user.problemSolved || [];
+        if (!solved.includes(action.payload)) {
+          state.user.problemSolved = [...solved, action.payload];
+        }
+      }
+    },
   },
   extraReducers: (builder) => {
     builder
-      // Register User Cases
       .addCase(registerUser.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -88,12 +104,10 @@ const authSlice = createSlice({
       })
       .addCase(registerUser.rejected, (state, action) => {
         state.loading = false;
-        state.error = action.payload?.message || 'Something went wrong';
+        state.error = action.payload?.message || "Registration failed";
         state.isAuthenticated = false;
         state.user = null;
       })
-  
-      // Login User Cases
       .addCase(loginUser.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -105,29 +119,23 @@ const authSlice = createSlice({
       })
       .addCase(loginUser.rejected, (state, action) => {
         state.loading = false;
-        state.error = action.payload?.message || 'Something went wrong';
+        state.error = action.payload?.message || "Invalid email or password";
         state.isAuthenticated = false;
         state.user = null;
       })
-  
-      // Check Auth Cases
       .addCase(checkAuth.pending, (state) => {
-        state.loading = true;
-        state.error = null;
+        state.checkingAuth = true;
       })
       .addCase(checkAuth.fulfilled, (state, action) => {
-        state.loading = false;
+        state.checkingAuth = false;
         state.isAuthenticated = !!action.payload;
         state.user = action.payload;
       })
-      .addCase(checkAuth.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload?.message || 'Something went wrong';
+      .addCase(checkAuth.rejected, (state) => {
+        state.checkingAuth = false;
         state.isAuthenticated = false;
         state.user = null;
       })
-  
-      // Logout User Cases
       .addCase(logoutUser.pending, (state) => {
         state.loading = true;
         state.error = null;
@@ -138,13 +146,14 @@ const authSlice = createSlice({
         state.isAuthenticated = false;
         state.error = null;
       })
-      .addCase(logoutUser.rejected, (state, action) => {
+      .addCase(logoutUser.rejected, (state) => {
         state.loading = false;
-        state.error = action.payload?.message || 'Something went wrong';
-        state.isAuthenticated = false;
         state.user = null;
+        state.isAuthenticated = false;
+        state.error = null;
       });
-  }
+  },
 });
 
+export const { clearAuthError, markProblemSolved } = authSlice.actions;
 export default authSlice.reducer;

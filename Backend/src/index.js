@@ -1,57 +1,73 @@
-const express=require("express")
-require("dotenv").config()
-const main=require("./config/db")
-const cookieparser =require("cookie-parser")
-const authrouter=require("./routes/userauth")
-const redisClient = require("./config/redis")
-const problemrouter=require("./routes/ProblemCreator")
-const submitrouter = require("./routes/submit")
-const airouter=require("./routes/aiChatting")
+const express = require("express");
+require("dotenv").config();
+const main = require("./config/db");
+const cookieparser = require("cookie-parser");
+const authrouter = require("./routes/userauth");
+const redisClient = require("./config/redis");
+const problemrouter = require("./routes/ProblemCreator");
+const submitrouter = require("./routes/submit");
+const airouter = require("./routes/aiChatting");
 const videoRouter = require("./routes/videoCreator");
-const cors =require('cors')
+const { seedProblems } = require("./seeds/seedProblems");
+const cors = require("cors");
 
+const app = express();
+app.use(
+  cors({
+    origin: [
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:5174",
+      "http://127.0.0.1:5174",
+    ],
+    credentials: true,
+  })
+);
 
+app.use(express.json({ limit: "2mb" }));
+app.use(cookieparser());
+app.use("/user", authrouter);
+app.use("/problem", problemrouter);
+app.use("/submission", submitrouter);
+app.use("/ai", airouter);
+app.use("/video", videoRouter);
 
-const app=express();
-app.use(cors({
-  origin: ['http://localhost:5173'],
-  credentials: true
-}));
+app.get("/health", (_req, res) => {
+  res.status(200).json({ status: "ok" });
+});
 
-app.use(express.json())
-app.use(cookieparser())
-app.use('/user',authrouter)
-app.use('/problem',problemrouter)
-app.use('/submission',submitrouter)
-app.use('/ai',airouter)
-app.use("/video",videoRouter);
+const initializeConnection = async () => {
+  try {
+    await main();
+    console.log("db connected");
 
+    // Drop legacy unique index on problemSolved array if it exists from earlier schema versions
+    const User = require("./models/user");
+    await User.collection.dropIndex("problemSolved_1").catch(() => {});
 
-const intializeconnection=async()=>{
-    try{
-       await Promise.all([main(),redisClient.connect()])
-        console.log("db connected")
-          app.listen(process.env.PORT,()=>{
-    console.log("Server listening at port Number :"+process.env.PORT)
-})
-        
-
+    try {
+      const seedRes = await seedProblems();
+      if (seedRes.inserted > 0) {
+        console.log(`Seeded ${seedRes.inserted} DSA problems (total catalog: ${seedRes.totalCatalog})`);
+      }
+    } catch (seedErr) {
+      console.error("Auto-seed warning:", seedErr.message);
     }
-    catch(err){
-        console.log("error:"+err)
 
+    try {
+      await redisClient.connect();
+      console.log("redis connected");
+    } catch (err) {
+      console.log("Redis connection failed, continuing without token blocklist: " + err.message);
     }
-}
-intializeconnection()
-// main()
-// .then(async ()=>{
-//     app.listen(process.env.PORT,()=>{
-//     console.log("Server listening at port Number :"+process.env.PORT)
-// })
 
-// })
-// .catch(err=>console.log("error occured :"+err ))
+    const port = process.env.PORT || 5000;
+    app.listen(port, () => {
+      console.log("Server listening at port Number :" + port);
+    });
+  } catch (err) {
+    console.log("error:" + err);
+  }
+};
 
-
-
-// 
+initializeConnection();

@@ -1,159 +1,246 @@
-const Problem=require("../models/Problem")
-const Submission =require("../models/submission")
-const {getLanguageById,submitBatch,submitToken}=require("../utils/problemUtility")
+const Problem = require("../models/Problem");
+const Submission = require("../models/submission");
+const {
+  normalizeLanguage,
+  getLanguageById,
+  submitBatch,
+  submitToken,
+} = require("../utils/problemUtility");
 
-const submitcode=async(req,res)=>{
-    try{
-       const userId=req.result._id
-       const problemId=req.params.id
+function extractErrorDetail(test) {
+  return (
+    test.compile_output ||
+    test.stderr ||
+    test.message ||
+    test.status?.description ||
+    "Execution failed"
+  );
+}
 
-       const{code,language}=req.body;
+const submitcode = async (req, res) => {
+  try {
+    const userId = req.result._id;
+    const problemId = req.params.id;
+    let { code, language } = req.body;
 
-       if(!userId||!problemId||!code||!language){
-        return res.status(400).send("Some field Missing")
-       }
-       if(language==='cpp')
-        language='c++'
-      const problem=await  Problem.findById(problemId)
+    if (!userId || !problemId || !code || !language) {
+      return res.status(400).json({ message: "Code, language, and problem ID are required" });
+    }
 
-      const submittedresult=await Submission.create({
-        language,
-        userId,
-        code,
-        problemId,
-        status:"pending",
-        testCasesTotal:problem.hiddenTestCase.length
-      })
+    language = normalizeLanguage(language);
+    const languageId = getLanguageById(language);
+    if (!languageId) {
+      return res.status(400).json({ message: `Unsupported language: ${language}` });
+    }
 
-       const languageId=getLanguageById(language);
-        const submissions=problem.hiddenTestCase.map((testcase)=>({
-        source_code:code,
-        language_id:languageId,
-        stdin:testcase.input,
-        expected_output:testcase.output
-    }))
-       const submitResult=await  submitBatch(submissions);
+    const problem = await Problem.findById(problemId);
+    if (!problem) {
+      return res.status(404).json({ message: "Problem not found" });
+    }
 
+    const testSuite =
+      problem.hiddenTestCase && problem.hiddenTestCase.length > 0
+        ? problem.hiddenTestCase
+        : problem.visiableTestCase;
 
-    const resultToken = submitResult.map((value)=>value.token);
+    const submittedresult = await Submission.create({
+      language,
+      userId,
+      code,
+      problemId,
+      status: "pending",
+      testCasesTotal: testSuite.length,
+    });
 
-    const testresult= await submitToken(resultToken)
-     // submittedResult ko update karo
+    const submissions = testSuite.map((testcase) => ({
+      source_code: code,
+      language_id: languageId,
+      stdin: testcase.input,
+      expected_output: testcase.output,
+    }));
+
+    let testresult;
+    try {
+      const submitResult = await submitBatch(submissions);
+      const resultTokens = submitResult.map((value) => value.token);
+      testresult = await submitToken(resultTokens);
+    } catch (execErr) {
+      submittedresult.status = "error";
+      submittedresult.errorMessage = execErr.message;
+      await submittedresult.save();
+      return res.status(502).json({
+        accepted: false,
+        status: "error",
+        error: execErr.message,
+        totalTestCases: submittedresult.testCasesTotal,
+        passedTestCases: 0,
+        runtime: 0,
+        memory: 0,
+      });
+    }
+
     let testCasesPassed = 0;
     let runtime = 0;
     let memory = 0;
-    let status = 'accepted';
-    let errorMessage = null;
+    let status = "accepted";
+    let errorMessage = "";
+    let failedCaseIndex = null;
 
-
-    for(const test of testresult){
-        if(test.status_id==3){
-           testCasesPassed++;
-           runtime = runtime+parseFloat(test.time)
-           memory = Math.max(memory,test.memory);
-        }else{
-          if(test.status_id==4){
-            status = 'error'
-            errorMessage = test.stderr
+    testresult.forEach((test, idx) => {
+      const statusId = test.status_id ?? test.status?.id;
+      if (statusId === 3) {
+        testCasesPassed++;
+        runtime += parseFloat(test.time || 0);
+        memory = Math.max(memory, test.memory || 0);
+      } else {
+        if (failedCaseIndex === null) {
+          failedCaseIndex = idx + 1;
+        }
+        if (statusId === 4) {
+          if (status === "accepted") status = "wrong";
+          if (!errorMessage) {
+            errorMessage = `Wrong Answer on test case ${idx + 1}`;
           }
-          else{
-            status = 'wrong'
-            errorMessage = test.stderr
+        } else {
+          status = "error";
+          if (!errorMessage) {
+            errorMessage = extractErrorDetail(test);
           }
         }
-    }
+      }
+    });
 
+    runtime = Number(runtime.toFixed(3));
 
-    // Store the result in Database in Submission
-    submittedresult.status   = status;
+    submittedresult.status = status;
     submittedresult.testCasesPassed = testCasesPassed;
     submittedresult.errorMessage = errorMessage;
     submittedresult.runtime = runtime;
     submittedresult.memory = memory;
-
     await submittedresult.save();
-    // problemId ko insert krenge userschema ke problemsolved mai if it is not present there
-  if(!req.result. problemSolved.includes(problemId)){
-    req.result.problemSolved.push(problemId)
-    await req.result.save()
-  }
-   const accepted = (status == 'accepted')
-    res.status(201).json({
+
+    if (
+      status === "accepted" &&
+      !req.result.problemSolved.some((id) => id.toString() === problemId.toString())
+    ) {
+      req.result.problemSolved.push(problemId);
+      await req.result.save();
+    }
+
+    const accepted = status === "accepted";
+    res.status(200).json({
       accepted,
+      status,
+      error: accepted ? null : errorMessage || "Wrong Answer",
+      failedCaseIndex,
       totalTestCases: submittedresult.testCasesTotal,
       passedTestCases: testCasesPassed,
       runtime,
-      memory
+      memory,
     });
-       
+  } catch (err) {
+    console.error("Submit code error:", err);
+    res.status(500).json({ message: "Internal Server Error: " + err.message });
+  }
+};
+
+const runcode = async (req, res) => {
+  try {
+    const problemId = req.params.id;
+    let { code, language } = req.body;
+
+    if (!problemId || !code || !language) {
+      return res.status(400).json({ message: "Code, language, and problem ID are required" });
     }
-    catch(err){
-        res.status(500).send("Internal Server Error"+err)
 
+    language = normalizeLanguage(language);
+    const languageId = getLanguageById(language);
+    if (!languageId) {
+      return res.status(400).json({ message: `Unsupported language: ${language}` });
     }
-}
-const runcode=async(req,res)=>{
-    try{
-       const userId=req.result._id
-       const problemId=req.params.id
 
-       const{code,language}=req.body;
+    const problem = await Problem.findById(problemId);
+    if (!problem) {
+      return res.status(404).json({ message: "Problem not found" });
+    }
 
-       if(!userId||!problemId||!code||!language){
-        return res.status(400).send("Some field Missing")
-       }
-      const problem=await  Problem.findById(problemId)
+    const visibleCases = problem.visiableTestCase || [];
+    if (visibleCases.length === 0) {
+      return res.status(400).json({ message: "No visible test cases configured for this problem" });
+    }
 
-       const languageId=getLanguageById(language);
-        const submissions=problem.visiableTestCase.map((testcase)=>({
-        source_code:code,
-        language_id:languageId,
-        stdin:testcase.input,
-        expected_output:testcase.output
-    }))
-       const submitResult=await  submitBatch(submissions);
+    const submissions = visibleCases.map((testcase) => ({
+      source_code: code,
+      language_id: languageId,
+      stdin: testcase.input,
+      expected_output: testcase.output,
+    }));
 
+    let testresult;
+    try {
+      const submitResult = await submitBatch(submissions);
+      const resultTokens = submitResult.map((value) => value.token);
+      testresult = await submitToken(resultTokens);
+    } catch (execErr) {
+      return res.status(502).json({
+        success: false,
+        error: execErr.message,
+        testCases: [],
+        runtime: 0,
+        memory: 0,
+      });
+    }
 
-    const resultToken = submitResult.map((value)=>value.token);
-
-    const testresult= await submitToken(resultToken)
-  
     let testCasesPassed = 0;
     let runtime = 0;
     let memory = 0;
-    let status = true;
+    let success = true;
     let errorMessage = null;
 
-    for(const test of testresult){
-        if(test.status_id==3){
-           testCasesPassed++;
-           runtime = runtime+parseFloat(test.time)
-           memory = Math.max(memory,test.memory);
-        }else{
-          if(test.status_id==4){
-            status = false
-            errorMessage = test.stderr
-          }
-          else{
-            status = false
-            errorMessage = test.stderr
-          }
+    const formattedCases = testresult.map((test) => {
+      const statusId = test.status_id ?? test.status?.id;
+      if (statusId === 3) {
+        testCasesPassed++;
+        runtime += parseFloat(test.time || 0);
+        memory = Math.max(memory, test.memory || 0);
+      } else {
+        success = false;
+        if (!errorMessage) {
+          errorMessage = extractErrorDetail(test);
         }
-    }
+      }
+      return {
+        stdin: test.stdin,
+        expected_output: test.expected_output,
+        stdout: test.stdout,
+        stderr: test.stderr,
+        compile_output: test.compile_output,
+        status_id: statusId,
+        statusDescription: test.status?.description || "",
+        time: test.time,
+        memory: test.memory,
+      };
+    });
 
-   
-  
-   res.status(201).json({
-    success:status,
-    testCases: testresult,
-    runtime,
-    memory
-   });
-      
-   }
-    catch(err){
-        res.status(500).send("Internal Server Error"+err)
+    runtime = Number(runtime.toFixed(3));
 
-    }
-}
-module.exports={submitcode,runcode}
+    res.status(200).json({
+      success,
+      error: errorMessage,
+      passedTestCases: testCasesPassed,
+      totalTestCases: formattedCases.length,
+      testCases: formattedCases,
+      runtime,
+      memory,
+    });
+  } catch (err) {
+    console.error("Run code error:", err);
+    res.status(500).json({
+      success: false,
+      error: "Internal Server Error: " + err.message,
+      testCases: [],
+    });
+  }
+};
+
+module.exports = { submitcode, runcode };

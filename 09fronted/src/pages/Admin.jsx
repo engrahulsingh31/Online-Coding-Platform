@@ -1,106 +1,97 @@
-import React, { useState } from 'react';
-import { Plus, Edit, Trash2, Home, RefreshCw, Zap,Video } from 'lucide-react';
-import { NavLink } from 'react-router';
+import { Plus, Edit, Trash2, Video, ShieldCheck } from "lucide-react";
+import { NavLink } from "react-router-dom";
+import Navbar from "../Components/Navbar";
 
 function Admin() {
-  const [selectedOption, setSelectedOption] = useState(null);
-
   const adminOptions = [
     {
-      id: 'create',
-      title: 'Create Problem',
-      description: 'Add a new coding problem to the platform',
+      id: "create",
+      title: "Create Problem",
+      description: "Author a new DSA problem with multi-language templates, test suites, and reference solutions.",
       icon: Plus,
-      color: 'btn-success',
-      bgColor: 'bg-success/10',
-      route: '/admin/create'
+      btnClass: "bg-emerald-600 hover:bg-emerald-500 text-white",
+      iconClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+      route: "/admin/create",
     },
     {
-      id: 'update',
-      title: 'Update Problem',
-      description: 'Edit existing problems and their details',
+      id: "update",
+      title: "Update Problem",
+      description: "Edit descriptions, difficulty, topic tags, test cases, or reference solutions.",
       icon: Edit,
-      color: 'btn-warning',
-      bgColor: 'bg-warning/10',
-      route: '/admin/update'
+      btnClass: "bg-amber-600 hover:bg-amber-500 text-white",
+      iconClass: "bg-amber-500/15 text-amber-400 border-amber-500/30",
+      route: "/admin/update",
     },
     {
-      id: 'delete',
-      title: 'Delete Problem',
-      description: 'Remove problems from the platform',
+      id: "delete",
+      title: "Delete Problems",
+      description: "Remove outdated problems and clean up associated submissions and videos.",
       icon: Trash2,
-      color: 'btn-error',
-      bgColor: 'bg-error/10',
-      route: '/admin/delete'
-    }
-    ,
-       {
-      id: 'video',
-      title: 'Video Problem',
-      description: 'upload and delete videos',
+      btnClass: "bg-rose-600 hover:bg-rose-500 text-white",
+      iconClass: "bg-rose-500/15 text-rose-400 border-rose-500/30",
+      route: "/admin/delete",
+    },
+    {
+      id: "video",
+      title: "Video Editorials",
+      description: "Upload HD solution videos directly to Cloudinary or manage existing video editorials.",
       icon: Video,
-      color: 'btn-success',
-      bgColor: 'bg-success/10',
-      route: '/admin/video'
-    }
+      btnClass: "bg-indigo-600 hover:bg-indigo-500 text-white",
+      iconClass: "bg-indigo-500/15 text-indigo-400 border-indigo-500/30",
+      route: "/admin/video",
+    },
   ];
 
   return (
-    <div className="min-h-screen bg-base-200">
-      <div className="container mx-auto px-4 py-8">
-        {/* Header */}
-        <div className="text-center mb-12">
-          <h1 className="text-4xl font-bold text-base-content mb-4">
-            Admin Panel
+    <div className="min-h-screen bg-[#090d16] text-slate-100">
+      <Navbar />
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-10">
+        <div className="text-center space-y-2">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-semibold">
+            <ShieldCheck className="w-4 h-4" /> Administrator Console
+          </div>
+          <h1 className="text-3xl sm:text-4xl font-extrabold text-white">
+            Platform Content Management
           </h1>
-          <p className="text-base-content/70 text-lg">
-            Manage coding problems on your platform
+          <p className="text-slate-400 text-sm sm:text-base max-w-xl mx-auto">
+            Create, validate, update, and manage coding challenges and HD video editorials.
           </p>
         </div>
 
-        {/* Admin Options Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-6xl mx-auto">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {adminOptions.map((option) => {
             const IconComponent = option.icon;
             return (
               <div
                 key={option.id}
-                className="card bg-base-100 shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-2 cursor-pointer"
+                className="rounded-2xl border border-white/10 bg-[#111827]/90 p-7 flex flex-col justify-between hover:border-indigo-500/40 transition-all shadow-xl"
               >
-                <div className="card-body items-center text-center p-8">
-                  {/* Icon */}
-                  <div className={`${option.bgColor} p-4 rounded-full mb-4`}>
-                    <IconComponent size={32} className="text-base-content" />
+                <div className="space-y-4">
+                  <div
+                    className={`w-12 h-12 rounded-xl border flex items-center justify-center ${option.iconClass}`}
+                  >
+                    <IconComponent className="w-6 h-6" />
                   </div>
-                  
-                  {/* Title */}
-                  <h2 className="card-title text-xl mb-2">
-                    {option.title}
-                  </h2>
-                  
-                  {/* Description */}
-                  <p className="text-base-content/70 mb-6">
-                    {option.description}
-                  </p>
-                  
-                  {/* Action Button */}
-                  <div className="card-actions">
-                    <div className="card-actions">
-                    <NavLink 
+                  <div>
+                    <h2 className="text-xl font-bold text-white">{option.title}</h2>
+                    <p className="text-sm text-slate-400 mt-1.5 leading-relaxed">
+                      {option.description}
+                    </p>
+                  </div>
+                </div>
+                <div className="pt-6">
+                  <NavLink
                     to={option.route}
-                   className={`btn ${option.color} btn-wide`}
-                   >
-                   {option.title}
-                   </NavLink>
-                   </div>
-                  </div>
+                    className={`btn btn-sm h-10 px-5 rounded-xl border-0 font-semibold ${option.btnClass}`}
+                  >
+                    Open {option.title}
+                  </NavLink>
                 </div>
               </div>
             );
           })}
         </div>
-
-      </div>
+      </main>
     </div>
   );
 }

@@ -27,8 +27,7 @@ const usermiddleware = async (req, res, next) => {
             throw new Error("User does not exist");
         }
 
-        const isBlocked = await redisClient.exists(`token:${token}`);
-        if (isBlocked) {
+        if (await redisClient.isTokenBlocked(token)) {
             throw new Error("Invalid token (blocked)");
         }
 
@@ -37,7 +36,7 @@ const usermiddleware = async (req, res, next) => {
 
     } catch (err) {
         console.error("Token validation failed:", err.message);
-        // return res.status(401).json({ error: err.message });
+        return res.status(401).json({ message: err.message });
     }
 };
 
