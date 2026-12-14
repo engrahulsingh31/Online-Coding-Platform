@@ -10,9 +10,8 @@ const jwt = require("jsonwebtoken");
 
 const COOKIE_OPTIONS = {
   httpOnly: true,
-  secure: false,
-  sameSite: "Lax",
-  maxAge: 1000 * 60 * 60 * 24, // 24 hours
+  secure: process.env.NODE_ENV === "production",
+  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
 };
 
 const ALLOWED_FRONTEND_ORIGINS = new Set([
@@ -189,12 +188,7 @@ const logout = async (req, res) => {
     if (token && payload) {
       await redisClient.blockToken(token, payload.exp);
     }
-
-    res.clearCookie("token", {
-      httpOnly: true,
-      sameSite: "Lax",
-      secure: false,
-    });
+res.clearCookie("token", COOKIE_OPTIONS);
     res.status(200).json({ message: "Logged out successfully" });
   } catch (err) {
     res.status(503).json({ message: "Error logging out: " + err.message });
@@ -282,11 +276,7 @@ const deleteProfile = async (req, res) => {
   try {
     const userId = req.result._id;
     await User.findByIdAndDelete(userId);
-    res.clearCookie("token", {
-      httpOnly: true,
-      sameSite: "Lax",
-      secure: false,
-    });
+ res.clearCookie("token", COOKIE_OPTIONS);
     res.status(200).json({ message: "Account deleted successfully" });
   } catch (err) {
     res.status(500).json({ message: "Internal Server Error" });
